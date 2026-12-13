@@ -50,6 +50,7 @@ import uz.eldor.ai.core.designsystem.SectionHeader
 import uz.eldor.ai.core.designsystem.StatusChip
 import uz.eldor.ai.core.designsystem.SwitchRow
 import uz.eldor.ai.core.voice.SpeechRecognizerManager
+import uz.eldor.ai.core.voice.TtsConfig
 import uz.eldor.ai.core.voice.TtsManager
 import uz.eldor.ai.data.local.SettingsRepository
 import uz.eldor.ai.domain.models.AppSettings
@@ -97,10 +98,29 @@ class VoiceSettingsViewModel @Inject constructor(
         if (enabled) WakeWordService.start(context) else WakeWordService.stop(context)
     }
 
+    private val _testResult = MutableStateFlow<String?>(null)
+    val testResult: StateFlow<String?> = _testResult.asStateFlow()
+
+    fun consumeTestResult() {
+        _testResult.value = null
+    }
+
+    /** Ovozni sinaydi va natijani (ishladi / nima uchun ishlamadi) foydalanuvchiga qaytaradi. */
     fun testVoice() = viewModelScope.launch {
         val s = repo.current()
-        tts.configure(s.voiceLanguage.tag, s.ttsVoice, s.speechRate, s.pitch)
-        tts.speak(Uz.Voice.TEST_PHRASE)
+        val config = tts.configure(s.voiceLanguage.tag, s.ttsVoice, s.speechRate, s.pitch)
+        _testResult.value = when (config) {
+            TtsConfig.NOT_READY -> Uz.Voice.TTS_NOT_INSTALLED
+            TtsConfig.NO_VOICE -> Uz.Voice.TTS_NO_VOICE
+            else -> {
+                val ok = tts.speak(Uz.Voice.TEST_PHRASE)
+                when {
+                    !ok -> Uz.Voice.TTS_FAILED
+                    config == TtsConfig.FALLBACK -> Uz.Voice.TTS_FALLBACK
+                    else -> Uz.Voice.TTS_TEST_OK
+                }
+            }
+        }
     }
 }
 
@@ -116,6 +136,7 @@ fun VoiceSettingsScreen(onBack: () -> Unit, vm: VoiceSettingsViewModel = hiltVie
     val s by vm.settings.collectAsStateWithLifecycle()
     val voices by vm.voices.collectAsStateWithLifecycle()
     val uzbek by vm.uzbekTts.collectAsStateWithLifecycle()
+    val testResult by vm.testResult.collectAsStateWithLifecycle()
     val wakeRunning by WakeWordService.running.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var batteryOk by remember { mutableStateOf(isIgnoringBatteryOptimizations(context)) }
@@ -157,7 +178,15 @@ fun VoiceSettingsScreen(onBack: () -> Unit, vm: VoiceSettingsViewModel = hiltVie
             Text("${Uz.Voice.PITCH}: ${"%.1f".format(pitch)}")
             Slider(value = pitch, onValueChange = { pitch = it }, onValueChangeFinished = { vm.setPitch(pitch) }, valueRange = 0.5f..2f, steps = 14)
             OutlinedButton(onClick = { vm.testVoice() }, modifier = Modifier.fillMaxWidth()) { Text(Uz.Voice.TEST_VOICE) }
-            SwitchRow(Uz.Voice.SPEAK_RESPONSES, checked = s.speakResponses) { vm.setSpeak(it) }
+            testResult?.let { msg ->
+                Text(
+                    msg,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (msg == Uz.Voice.TTS_TEST_OK) EldorColors.Success else EldorColors.Gold,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+            SwitchRow(Uz.Voice.SPEAK_RESPONSES, Uz.Voice.SPEAK_RESPONSES_HELP, s.speakResponses) { vm.setSpeak(it) }
             SwitchRow(Uz.Voice.CONTINUOUS, Uz.Voice.CONTINUOUS_HELP, s.continuousMode) { vm.setContinuous(it) }
 
             SectionHeader(Uz.Voice.WAKE_WORD)
