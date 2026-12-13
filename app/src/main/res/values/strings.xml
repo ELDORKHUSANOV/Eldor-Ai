@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ELDOR AI</string>
+    <string name="channel_assistant">Ovozli yordamchi</string>
+    <string name="channel_alarms">Budilnik</string>
+    <string name="channel_reminders">Eslatmalar</string>
+    <string name="channel_general">Umumiy xabarlar</string>
+</resources>
