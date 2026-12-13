@@ -44,11 +44,18 @@ jobs:
       - name: Build Debug APK
         run: ./gradlew assembleDebug
 
-      # 6. APK faylni saqlash
+      # 6. Yaratilgan APK fayllarni qidirish
+      - name: Find generated APK
+        run: |
+          echo "Searching for APK files..."
+          find . -type f -name "*.apk"
+
+      # 7. APK faylni GitHub Artifacts'ga yuklash
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: ELDOR-AI-APK
-          path: app/build/outputs/apk/debug/*.apk
+          path: |
+            **/build/outputs/apk/**/*.apk
           if-no-files-found: error
           retention-days: 7
