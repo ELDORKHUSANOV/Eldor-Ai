@@ -27,6 +27,7 @@ import uz.eldor.ai.core.network.gemini.Tool
 import uz.eldor.ai.core.network.gemini.ToolConfig
 import uz.eldor.ai.core.voice.SpeechEvent
 import uz.eldor.ai.core.voice.SpeechRecognizerManager
+import uz.eldor.ai.core.voice.TtsConfig
 import uz.eldor.ai.core.voice.TtsManager
 import uz.eldor.ai.data.local.SettingsRepository
 import uz.eldor.ai.data.repositories.ConversationRepository
@@ -206,12 +207,20 @@ class AssistantEngine @Inject constructor(
         exchange(text, emptyList(), fromVoice = true)
     }
 
-    private suspend fun speak(text: String, s: AppSettings) {
+    /** Matnni ovoz chiqarib o'qiydi. Ovoz chiqmasa, sababini holat xabarida ko'rsatadi (jim qolmaydi). */
+    private suspend fun speak(text: String, s: AppSettings): Boolean {
         val clean = PromptBuilder.stripMarkdown(text)
-        if (clean.isBlank()) return
+        if (clean.isBlank()) return true
+        val config = tts.configure(s.voiceLanguage.tag, s.ttsVoice, s.speechRate, s.pitch)
+        when (config) {
+            TtsConfig.NOT_READY -> { _status.value = Uz.Voice.TTS_NOT_INSTALLED; return false }
+            TtsConfig.NO_VOICE -> { _status.value = Uz.Voice.TTS_NO_VOICE; return false }
+            else -> Unit
+        }
         _state.value = AssistantState.SPEAKING
-        tts.configure(s.voiceLanguage.tag, s.ttsVoice, s.speechRate, s.pitch)
-        tts.speak(clean)
+        val ok = tts.speak(clean)
+        if (!ok && _state.value == AssistantState.SPEAKING) _status.value = Uz.Voice.TTS_FAILED
+        return ok
     }
 
     /* ------------------------------ Tasdiqlash ------------------------------ */
@@ -269,7 +278,7 @@ class AssistantEngine @Inject constructor(
         if (!gemini.isConfigured()) {
             val local = LocalIntentParser.parse(text)
             if (local != null) runLocal(local, convId, fromVoice, s)
-            else fail(Uz.Gemini.NO_KEY, convId = convId, speak = fromVoice)
+            else fail(Uz.Gemini.NO_KEY, convId = convId, speak = true)
             return
         }
 
@@ -278,7 +287,11 @@ class AssistantEngine @Inject constructor(
             val answer = askGemini(text, attachments, convId, fromVoice, s, userMessageSaved = saveUserMessage)
             conversations.addMessage(convId, MessageRole.ASSISTANT, answer)
             _streaming.value = ""
-            if (fromVoice && s.speakResponses) speak(answer, s)
+            if (s.speakResponses) {
+                // Ovozli so'rovdan keyin mikrofon to'liq yopilishini kutamiz (aks holda ba'zi telefonlarda TTS jim qoladi).
+                if (fromVoice) delay(400)
+                speak(answer, s)
+            }
             _state.value = AssistantState.IDLE
             if (fromVoice && s.continuousMode) {
                 delay(300)
@@ -291,7 +304,7 @@ class AssistantEngine @Inject constructor(
             val network = e is GeminiException && e.kind == GeminiErrorKind.NETWORK
             val local = if (network) LocalIntentParser.parse(text) else null
             if (local != null) runLocal(local, convId, fromVoice, s)
-            else fail(GeminiClient.userMessage(e), convId = convId, speak = fromVoice)
+            else fail(GeminiClient.userMessage(e), convId = convId, speak = true)
         }
     }
 
@@ -373,7 +386,10 @@ class AssistantEngine @Inject constructor(
         val result = commands.execute(local.function, local.args) { title, body -> confirm(title, body, fromVoice, s) }
         conversations.addMessage(convId, MessageRole.COMMAND, "${CommandManager.displayName(local.function)}: ${result.message}")
         conversations.addMessage(convId, MessageRole.ASSISTANT, result.message)
-        if (fromVoice && s.speakResponses) speak(result.message, s)
+        if (s.speakResponses) {
+            if (fromVoice) delay(400)
+            speak(result.message, s)
+        }
         _state.value = AssistantState.IDLE
     }
 
@@ -383,10 +399,9 @@ class AssistantEngine @Inject constructor(
         convId?.let { conversations.addMessage(it, MessageRole.ERROR, message) }
         if (speak) {
             val s = settings.current()
-            if (s.speakResponses) {
-                tts.configure(s.voiceLanguage.tag, s.ttsVoice, s.speechRate, s.pitch)
-                tts.speak(message)
-            }
+            if (s.speakResponses) speak(message, s)
+            _status.value = message
+            _state.value = AssistantState.ERROR
         }
         delay(2500)
         if (_state.value == AssistantState.ERROR) _state.value = AssistantState.IDLE
